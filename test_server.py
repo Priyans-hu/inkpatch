@@ -71,17 +71,17 @@ for p in (0, 1):  # page 1 is rotated
     pix = s.doc[p].get_pixmap()
     assert pix.pixel(110, 420) == (0, 255, 0) and pix.pixel(170, 420) == (255, 0, 0), (p, pix.pixel(110, 420))
     assert pix.pixel(330, 420) == (255, 255, 0) and pix.pixel(300, 420) == (0, 0, 255), (p, pix.pixel(330, 420))
-    box = server.page_info(s.doc[p])["boxes"][0]
+    box = next(x for x in server.boxes(s.doc[p]) if x["kind"] == "box")
     assert abs(box["box"][0] - 300) < 3 and box["fill"] == "#ffff00" and box["color"] == "#0000ff", box
     server.apply_action(s, {"action": "editBox", "page": p, "box": box["id"], "color": "#ff0000", "fill": "#00ff00", "width": 4})
     pix = s.doc[p].get_pixmap()
     assert pix.pixel(330, 420) == (0, 255, 0) and pix.pixel(301, 420) == (255, 0, 0), (p, pix.pixel(330, 420))
 edit(sid, 0, "Line one kept", "Line one again")
 assert s.doc[0].get_pixmap().pixel(170, 420) == (255, 0, 0)
-assert len(server.page_info(s.doc[0])["boxes"]) == 1, "box lost by a text edit"
-assert len(server.page_info(fitz.open("pdf", s.output())[0])["boxes"]) == 1, "box lost on save"
-server.apply_action(s, {"action": "deleteBox", "page": 0, "box": server.page_info(s.doc[0])["boxes"][0]["id"]})
-assert not server.page_info(s.doc[0])["boxes"]
+assert len([x for x in server.boxes(s.doc[0]) if x["kind"] == "box"]) == 1, "box lost by a text edit"
+assert len([x for x in server.boxes(fitz.open("pdf", s.output())[0]) if x["kind"] == "box"]) == 1, "box lost on save"
+server.apply_action(s, {"action": "deleteBox", "page": 0, "box": next(x for x in server.boxes(s.doc[0]) if x["kind"] == "box")["id"]})
+assert not [x for x in server.boxes(s.doc[0]) if x["kind"] == "box"]
 server.SAVED = Path(tempfile.mkdtemp(dir="."))
 first, second = server.save_new("a.pdf", b"1"), server.save_new("a.pdf", b"2")
 assert first != second and first.read_bytes() == b"1" and second.read_bytes() == b"2"

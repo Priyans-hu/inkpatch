@@ -16,6 +16,14 @@ Needs [uv](https://docs.astral.sh/uv/). Tested on macOS (fallback fonts come fro
 - Rotate and delete pages, undo and redo, password-protected PDFs
 - Every save and download is a new file with its own dates and ID; originals are never modified
 
+## Tools panel
+
+- Redact (patterns, any word, an area, or one line): content is removed, not just covered
+- Privacy check: metadata, comments, attachments, scripts, invisible and covered text
+- Merge, extract and drag-to-reorder pages; move and resize boxes and images
+- Sign (draw or type), fill form fields, watermark
+- OCR (macOS Vision, needs `swiftc`), tables to CSV, compare, compress, password
+
 ## Limits
 
 - No text reflow. Scanned pages have no editable text.
@@ -26,5 +34,6 @@ Needs [uv](https://docs.astral.sh/uv/). Tested on macOS (fallback fonts come fro
 ## Test
 
     uv run --python 3.13 test_server.py [some.pdf]
+    uv run --python 3.13 test_tools.py
 
 Saved copies go to `saved/`. Uses [PyMuPDF](https://pymupdf.readthedocs.io/) (AGPL-3.0).
