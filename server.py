@@ -4,7 +4,6 @@
 # ///
 """Local PDF editor. Run: uv run server.py  ->  http://127.0.0.1:8765"""
 
-import base64
 import json
 import re
 import threading
@@ -16,6 +15,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import fitz
 
+import tools
 from fonts import original_font
 
 HOST, PORT = "127.0.0.1", 8765
@@ -45,6 +45,7 @@ class Session:
     def __init__(self, name, doc):
         self.name, self.doc = name, doc
         self.undo, self.redo = [], []
+        self.images = {}
         self.version = 0
 
     def snapshot(self):
@@ -60,6 +61,7 @@ class Session:
 
     def output(self):
         copy = fitz.open("pdf", self.doc.tobytes())
+        tools.flatten_images(self, copy)
         copy.subset_fonts()  # system fonts are embedded whole otherwise
         mark_as_new(copy)
         return copy.tobytes(garbage=4, deflate=True, no_new_id=True)
@@ -111,7 +113,8 @@ def page_info(page):
         | {"box": list(s["bbox"] * page.rotation_matrix)}
         for s in segments(page)
     ]
-    return {"width": page.rect.width, "height": page.rect.height, "segments": segs, "boxes": boxes(page)}
+    return {"width": page.rect.width, "height": page.rect.height, "segments": segs, "boxes": boxes(page),
+            "fields": tools.fields(page)}
 
 
 def hex_colour(values):
@@ -119,17 +122,19 @@ def hex_colour(values):
 
 
 def boxes(page):
-    return [
-        {
-            "id": a.xref,
-            "box": list(a.rect * page.rotation_matrix),
-            "color": hex_colour(a.colors["stroke"]),
-            "fill": hex_colour(a.colors["fill"]),
-            "width": max(a.border.get("width", 0), 0),
-        }
-        for a in page.annots(types=[fitz.PDF_ANNOT_SQUARE])
-        if a.info["title"] == BOX_TAG
-    ]
+    """Movable shapes: our boxes and placed images."""
+    out = []
+    for a in page.annots():
+        title = a.info["title"]
+        if title not in (BOX_TAG, tools.IMAGE_TAG):
+            continue
+        shape = {"id": a.xref, "kind": "box" if title == BOX_TAG else "image",
+                 "box": list(a.rect * page.rotation_matrix), "color": None, "fill": None, "width": 0}
+        if title == BOX_TAG:
+            shape |= {"color": hex_colour(a.colors["stroke"]), "fill": hex_colour(a.colors["fill"]),
+                      "width": max(a.border.get("width", 0), 0)}
+        out.append(shape)
+    return out
 
 
 def style_box(annot, data):
@@ -364,6 +369,8 @@ def mutate(s, data):
     if action == "replaceAll":
         total, warnings = replace_all(s, data)
         return "; ".join([f"Replaced {total}", *warnings])
+    if action in ("redact", "sanitize", "watermark", "ocr", "reorder", "merge", "field", "move"):
+        return tools.mutate(s, data)
     page = s.doc[data["page"]]
     if action == "edit":
         seg = find_segment(page, data)
@@ -388,8 +395,7 @@ def mutate(s, data):
             annot.set_info(title=BOX_TAG)
             style_box(annot, data)
         else:
-            page.wrap_contents()
-            page.insert_image(rect, stream=base64.b64decode(data["data"]), rotate=page.rotation)
+            tools.add_image(s, page, rect, data["data"])
     elif action in ("editBox", "deleteBox"):
         annot = page.load_annot(data["box"])
         if action == "editBox":
@@ -462,6 +468,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = url.path.strip("/").split("/")
         if not self.local_only():
             return self.send(403, {"error": "forbidden"})
+        if url.path == "/extras.js":
+            return self.send(200, (ROOT / "extras.js").read_bytes(), "text/javascript; charset=utf-8")
         if url.path == "/":
             return self.send(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
         try:
@@ -502,6 +510,8 @@ class Handler(BaseHTTPRequestHandler):
                     message = apply_action(s, json.loads(body))
                     s.version += 1
                     return self.send(200, doc_info(sid) | {"message": message})
+                if parts[0] == "tool":
+                    return self.send(200, tools.query(s, parts[2], json.loads(body or b"{}"), s.output, new_name))
                 if parts[0] == "save":
                     return self.send(200, {"path": str(save_new(s.name, s.output()))})
         except KeyError:
