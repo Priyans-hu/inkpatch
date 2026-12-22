@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF Editor</title>
+<style>
+  :root { --bg:#eef0f3; --panel:#fff; --text:#1c2024; --muted:#697077; --line:#d9dde2; --accent:#2f6fed; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#15171a; --panel:#1f2226; --text:#e8eaed; --muted:#9aa0a6; --line:#33373d; --accent:#6a9bff; }
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:14px system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  header { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:6px; align-items:center;
+           padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header b { margin-right:6px; }
+  button, input, select { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:5px 10px; }
+  button { cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary, button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .spacer { flex:1; }
+  #layout { display:flex; align-items:flex-start; }
+  aside { position:sticky; top:56px; width:250px; max-height:calc(100vh - 56px); overflow:auto; padding:12px; flex:none; }
+  aside h4 { margin:14px 0 6px; font-size:12px; text-transform:uppercase; color:var(--muted); }
+  aside input[type=text] { width:100%; margin-bottom:6px; }
+  .chip { display:block; width:100%; text-align:left; margin-bottom:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+  main { flex:1; overflow-x:auto; padding:16px; }
+  .wrap { width:max-content; margin:0 auto 20px; }
+  .bar { display:flex; gap:6px; align-items:center; margin-bottom:4px; color:var(--muted); font-size:12px; }
+  .bar button { padding:2px 8px; }
+  .page { position:relative; background:#fff; box-shadow:0 2px 12px #0003; }
+  .page img { display:block; width:100%; height:100%; }
+  .seg { position:absolute; cursor:text; border-radius:2px; }
+  .seg:hover { background:#2f6fed26; outline:1px solid #2f6fed; }
+  .seg.sel { background:#2f6fed33; outline:2px solid #2f6fed; }
+  .seg.hit { background:#ffbf0055; outline:2px solid #e59f00; }
+  .adding .page { cursor:crosshair; } .adding .seg { pointer-events:none; }
+  #drop { margin:60px auto; max-width:520px; padding:60px 24px; text-align:center; border:2px dashed var(--line); border-radius:14px; background:var(--panel); }
+  #drop.over { border-color:var(--accent); }
+  #editor { position:absolute; z-index:10; width:360px; padding:10px; background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 30px #0005; }
+  #editor textarea { width:100%; font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px; resize:vertical; }
+  #editor .row { display:flex; gap:6px; margin-top:8px; align-items:center; flex-wrap:wrap; }
+  #editor input[type=number] { width:70px; }
+  #editor input[type=color] { width:36px; height:31px; padding:2px; }
+  .options { display:flex; gap:6px; align-items:center; font-size:12px; color:var(--muted); }
+  .options input[type=color] { width:32px; height:28px; padding:2px; }
+  .options input[type=number] { width:60px; }
+  .drawing .page { cursor:crosshair; touch-action:none; user-select:none; } .drawing .seg { pointer-events:none; }
+  .page img { pointer-events:none; }
+  .page .ghost { position:absolute; border:2px dashed #2f6fed; pointer-events:none; }
+  .page img.ghost { opacity:.7; }
+  .box { position:absolute; pointer-events:none; }
+  .box.filled { pointer-events:auto; cursor:pointer; }
+  .box.sel { outline:2px dashed #2f6fed; outline-offset:2px; }
+  .handle { position:absolute; width:16px; height:16px; margin:-8px; padding:0; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px #0006; z-index:2; }
+  .drawing .box, .drawing .handle, .adding .box, .adding .handle { pointer-events:none; }
+  #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); z-index:20; max-width:80vw; padding:10px 16px; border-radius:8px; background:#222; color:#fff; }
+  .note { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <b>PDF Editor</b>
+  <button id="open">Open PDF</button>
+  <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+  <button id="undo" disabled title="Cmd+Z">Undo</button>
+  <button id="redo" disabled title="Cmd+Shift+Z">Redo</button>
+  <button id="add" disabled>+ Add text</button>
+  <button id="addBox" disabled>▭ Box</button>
+  <button id="addImage" disabled>Image</button>
+  <input type="file" id="imageFile" accept="image/*" hidden>
+  <span id="boxOptions" class="options" hidden>
+    Border <input type="color" id="boxColor" value="#e5484d">
+    <input type="number" id="boxWidth" value="1.5" min="0" max="20" step="0.5" title="Border thickness, 0 for none">
+    <label><input type="checkbox" id="boxFillOn"> Fill</label> <input type="color" id="boxFill" value="#ffd60a">
+    <button id="boxDelete" hidden>Delete box</button>
+  </span>
+  <button id="zoomOut">−</button><span id="zoomLabel"></span><button id="zoomIn">+</button>
+  <span class="spacer"></span>
+  <span class="note" id="name"></span>
+  <button id="save" disabled title="Cmd+S">Save</button>
+  <button id="download" class="primary" disabled>Download</button>
+</header>
+<div id="layout">
+  <aside id="side" hidden>
+    <h4>Find &amp; replace</h4>
+    <input type="text" id="find" placeholder="Find (Cmd+F)">
+    <input type="text" id="replace" placeholder="Replace with">
+    <label class="note"><input type="checkbox" id="matchCase"> Match case</label>
+    <button id="replaceAll">Replace all</button>
+    <div class="note" id="count"></div>
+    <h4>Smart picks</h4>
+    <div id="smart"></div>
+  </aside>
+  <main>
+    <div id="drop">
+      <h2>Drop a PDF here</h2>
+      <p class="note">or</p>
+      <button class="primary" id="choose">Choose from computer</button>
+      <p class="note">Everything stays on this machine.</p>
+    </div>
+    <div id="pages"></div>
+  </main>
+</div>
+<div id="editor" hidden>
+  <textarea id="eText" rows="2"></textarea>
+  <div class="row">
+    <input type="number" id="eSize" min="3" max="200" step="0.5" title="Font size">
+    <input type="color" id="eColor" title="Colour">
+    <button id="eBold"><b>B</b></button>
+    <button id="eItalic"><i>I</i></button>
+    <span class="note" id="eFont"></span>
+  </div>
+  <div class="row">
+    <button class="primary" id="eApply">Apply ⏎</button>
+    <button id="eHighlight">Highlight</button>
+    <button id="eDelete">Delete</button>
+    <button id="eCancel">Cancel</button>
+  </div>
+</div>
+<div id="toast" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let shape = null, picture = null, picked = null;
+let doc = null, zoom = 1.4, target = null, adding = false, dirty = false, busy = false, toastTimer;
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.hidden = true, 4500);
+}
+
+async function api(url, body, headers = {}) {
+  const res = await fetch(url, { method: 'POST', headers: { 'X-Editor': '1', ...headers }, body });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error);
+  return json;
+}
+
+async function upload(file, password) {
+  if (!file) return;
+  if (dirty && !password && !confirm('Discard unsaved changes?')) return;
+  try {
+    const headers = password ? { 'X-Password': encodeURIComponent(password) } : {};
+    const json = await api('/upload?name=' + encodeURIComponent(file.name), file, headers);
+    if (json.needsPassword) {
+      const p = prompt(password ? 'Wrong password, try again' : 'This PDF is password protected. Password:');
+      if (p) upload(file, p);
+      return;
+    }
+    doc = json; dirty = false;
+    closeEditor(); render();
+    if (password) toast('Unlocked. The saved copy will not have a password.');
+    else if (!doc.pages.some(p => p.segments.length)) toast('Scanned PDF: no text layer to edit. You can still add text.');
+  } catch (e) { toast(e.message); }
+}
+
+async function act(payload) {
+  if (!doc || busy) return;
+  busy = true;
+  try {
+    doc = await api('/action/' + doc.id, JSON.stringify(payload));
+    dirty = true;
+    closeEditor(); render();
+    if (doc.message) toast(doc.message);
+  } catch (e) { toast(e.message); }
+  busy = false;
+}
+
+function render() {
+  const has = !!doc;
+  $('drop').hidden = has; $('side').hidden = !has;
+  for (const id of ['add', 'addBox', 'addImage', 'save', 'download']) $(id).disabled = !has;
+  $('undo').disabled = !doc?.canUndo; $('redo').disabled = !doc?.canRedo;
+  $('zoomLabel').textContent = Math.round(zoom * 100) + '%';
+  if (!has) return;
+  $('name').textContent = doc.name + (dirty ? ' •' : '');
+  const scroll = window.scrollY;
+  const host = $('pages');
+  host.style.minHeight = host.offsetHeight + 'px';
+  host.replaceChildren(...doc.pages.map((p, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'wrap';
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    bar.append(`Page ${i + 1} of ${doc.pages.length}`, button('⟳ Rotate', () => act({ action: 'rotatePage', page: i })),
+      button('Delete page', () => confirm(`Delete page ${i + 1}?`) && act({ action: 'deletePage', page: i })));
+    const page = document.createElement('div');
+    page.className = 'page';
+    page.style.width = p.width * zoom + 'px';
+    page.style.height = p.height * zoom + 'px';
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.src = `/page/${doc.id}/${i}?zoom=${zoom * (window.devicePixelRatio || 1)}&v=${doc.version}`;
+    page.append(img);
+    drawBoxes(page, p, i);
+    for (const s of p.segments) {
+      const d = document.createElement('div');
+      d.className = 'seg';
+      d.dataset.key = `${i}-${s.id}`;
+      d.title = 'Click to edit';
+      const [x0, y0, x1, y1] = s.box;
+      Object.assign(d.style, { left: x0 * zoom + 'px', top: y0 * zoom + 'px', width: (x1 - x0) * zoom + 'px', height: (y1 - y0) * zoom + 'px' });
+      d.onclick = e => { e.stopPropagation(); openEditor({ page: i, seg: s }, d); };
+      page.append(d);
+    }
+    page.onpointerdown = e => startShape(e, page, i);
+    page.onclick = e => {
+      if (!adding) return closeEditor();
+      const r = page.getBoundingClientRect();
+      openEditor({ page: i, x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom }, null, e);
+    };
+    wrap.append(bar, page);
+    return wrap;
+  }));
+  host.style.minHeight = '';
+  window.scrollTo(0, scroll);
+  smartPicks(); markFinds();
+}
+
+function button(label, onclick) {
+  const b = document.createElement('button');
+  b.textContent = label; b.onclick = onclick;
+  return b;
+}
+
+function openEditor(t, el, event) {
+  closeEditor(false);
+  target = t;
+  const s = t.seg;
+  el?.classList.add('sel');
+  $('eText').value = s ? s.text : '';
+  $('eSize').value = s ? +s.size.toFixed(1) : 12;
+  $('eColor').value = s ? s.color : '#000000';
+  $('eBold').classList.toggle('on', !!s?.bold);
+  $('eItalic').classList.toggle('on', !!s?.italic);
+  $('eFont').textContent = s ? s.font : '';
+  $('eHighlight').hidden = $('eDelete').hidden = !s;
+  const box = el ? el.getBoundingClientRect() : { left: event.clientX, bottom: event.clientY };
+  const ed = $('editor');
+  ed.hidden = false;
+  ed.style.left = Math.max(8, Math.min(box.left + scrollX, scrollX + innerWidth - 376)) + 'px';
+  ed.style.top = box.bottom + scrollY + 8 + 'px';
+  $('eText').focus({ preventScroll: true });
+  $('eText').select();
+  ed.scrollIntoView({ block: 'nearest' });
+}
+
+function closeEditor(stopAdding = true) {
+  $('editor').hidden = true;
+  pickBox(null);
+  target = null;
+  document.querySelector('.seg.sel')?.classList.remove('sel');
+  if (stopAdding && adding) setAdding(false);
+  if (stopAdding && shape) setShape(null);
+}
+
+function setAdding(on) {
+  adding = on;
+  $('add').classList.toggle('on', on);
+  $('pages').classList.toggle('adding', on);
+  if (on) toast('Click anywhere on a page to place text');
+}
+
+function apply(text) {
+  if (!target) return;
+  const style = { size: +$('eSize').value, color: $('eColor').value,
+    bold: $('eBold').classList.contains('on'), italic: $('eItalic').classList.contains('on') };
+  const { page, seg, x, y } = target;
+  if (seg) text = text.replace(/\n/g, ' ');
+  if (!seg) return act({ action: 'add', page, x, y, text, ...style });
+  if (text === seg.text && style.color === seg.color && style.size === +seg.size.toFixed(1)
+      && style.bold === seg.bold && style.italic === seg.italic) return closeEditor();
+  if (style.size === +seg.size.toFixed(1)) style.size = seg.size;
+  act({ action: 'edit', page, segment: seg.id, oldText: seg.text, text, ...style });
+}
+
+function setShape(kind) {
+  shape = kind;
+  $('addBox').classList.toggle('on', kind === 'box');
+  $('addImage').classList.toggle('on', kind === 'image');
+  $('boxOptions').hidden = kind !== 'box' && !picked;
+  $('pages').classList.toggle('drawing', !!kind);
+  document.querySelector('.ghost')?.remove();
+  if (kind) toast(kind === 'box' ? 'Drag on a page to draw a box' : 'Drag on a page to size the image, or click to drop it');
+}
+
+function startShape(e, page, index) {
+  if (!shape || e.button !== 0) return;
+  e.preventDefault();
+  const kind = shape, bounds = page.getBoundingClientRect();
+  const at = ev => [Math.min(Math.max(ev.clientX - bounds.left, 0), bounds.width),
+                    Math.min(Math.max(ev.clientY - bounds.top, 0), bounds.height)];
+  const [sx, sy] = at(e);
+  const ghost = document.createElement(kind === 'image' ? 'img' : 'div');
+  ghost.className = 'ghost';
+  if (kind === 'image') ghost.src = picture.url;
+  page.append(ghost);
+  let rect = [sx, sy, sx, sy];
+  const move = ev => {
+    const [x, y] = at(ev);
+    let w = Math.abs(x - sx), h = Math.abs(y - sy);
+    if (kind === 'image') {  // keep the picture's proportions
+      const ratio = picture.height / picture.width;
+      if (w * ratio > h) h = w * ratio; else w = h / ratio;
+    }
+    const left = x < sx ? sx - w : sx, top = y < sy ? sy - h : sy;
+    rect = [left, top, left + w, top + h];
+    Object.assign(ghost.style, { left: left + 'px', top: top + 'px', width: w + 'px', height: h + 'px' });
+  };
+  const stop = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', cancel);
+  };
+  const cancel = () => { stop(); ghost.remove(); };
+  const up = async () => {
+    stop();
+    if (shape !== kind) return ghost.remove();
+    if (rect[2] - rect[0] < 5 || rect[3] - rect[1] < 5) {
+      if (kind === 'box') return ghost.remove();
+      const w = Math.min(150 * zoom, picture.width * zoom);
+      rect = [sx, sy, sx + w, sy + w * picture.height / picture.width];
+    }
+    const payload = { action: kind, page: index, rect: rect.map(v => v / zoom) };
+    if (kind === 'image') payload.data = picture.data;
+    else Object.assign(payload, boxStyle());
+    await act(payload);
+    ghost.remove();
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', cancel);
+}
+
+// redraw through a canvas: applies photo rotation (EXIF), converts WebP/GIF, caps the size
+async function chooseImage(file) {
+  if (!file) return;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.92);
+    picture = { url, data: url.split(',')[1], width: canvas.width, height: canvas.height };
+    closeEditor();
+    setShape('image');
+  } catch { toast('Could not read that image. Use PNG or JPG.'); }
+}
+
+function drawBoxes(page, info, index) {
+  for (const b of info.boxes) {
+    const [x0, y0, x1, y1] = b.box.map(v => v * zoom);
+    const area = document.createElement('div');
+    area.className = 'box' + (b.fill ? ' filled' : '');
+    area.dataset.box = `${index}-${b.id}`;
+    Object.assign(area.style, { left: x0 + 'px', top: y0 + 'px', width: x1 - x0 + 'px', height: y1 - y0 + 'px' });
+    const handle = button('', null);
+    handle.className = 'handle';
+    handle.title = 'Change box colour or delete';
+    Object.assign(handle.style, { left: x1 + 'px', top: y0 + 'px', background: b.fill || b.color });
+    area.onclick = handle.onclick = e => { e.stopPropagation(); closeEditor(); pickBox({ page: index, box: b }); };
+    page.append(area, handle);
+  }
+}
+
+function pickBox(next) {
+  picked = next;
+  document.querySelector('.box.sel')?.classList.remove('sel');
+  $('boxDelete').hidden = !next;
+  $('boxOptions').hidden = !next && shape !== 'box';
+  if (!next) return;
+  const b = next.box;
+  document.querySelector(`[data-box="${next.page}-${b.id}"]`)?.classList.add('sel');
+  if (b.color) $('boxColor').value = b.color;
+  $('boxWidth').value = b.color ? b.width : 0;
+  $('boxFillOn').checked = !!b.fill;
+  if (b.fill) $('boxFill').value = b.fill;
+}
+
+const boxStyle = () => ({ color: $('boxColor').value, width: +$('boxWidth').value,
+  fill: $('boxFillOn').checked ? $('boxFill').value : null });
+
+async function restyleBox(changed) {
+  if (changed === 'boxFill') $('boxFillOn').checked = true;
+  if (changed === 'boxColor' && !+$('boxWidth').value) $('boxWidth').value = 1.5;
+  if (!picked) return;
+  const { page, box } = picked;
+  await act({ action: 'editBox', page, box: box.id, ...boxStyle() });
+  const fresh = doc.pages[page]?.boxes.find(b => b.id === box.id);
+  if (fresh) pickBox({ page, box: fresh });
+}
+
+const PATTERNS = [
+  ['Email', /[\w.+-]+@[\w-]+\.[\w.-]+/],
+  ['Link', /(https?:\/\/|www\.|linkedin\.com|github\.com)\S+/i],
+  ['Phone', /(\+?\d[\d ()-]{8,}\d)/],
+  ['Date', /\b(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? ?\d{0,2},? ?\d{4})\b/i],
+  ['Amount', /(₹|\$|€|£|Rs\.?|INR|USD)\s?\d[\d,]*(\.\d+)?/i],
+];
+
+function smartPicks() {
+  const found = [];
+  doc.pages.forEach((p, i) => p.segments.forEach(s => {
+    const hit = PATTERNS.find(([, re]) => re.test(s.text));
+    if (hit) found.push({ kind: hit[0], label: s.text.match(hit[1])[0], page: i, seg: s });
+  }));
+  const items = found.slice(0, 40).map(f => {
+    const b = button(`${f.kind}: ${f.label}`, () => {
+      const el = document.querySelector(`[data-key="${f.page}-${f.seg.id}"]`);
+      el.scrollIntoView({ block: 'center' });
+      openEditor({ page: f.page, seg: f.seg }, el);
+    });
+    b.className = 'chip';
+    return b;
+  });
+  $('smart').replaceChildren(...(items.length ? items : ['Nothing detected']));
+}
+
+function markFinds(jump) {
+  if (!doc) return;
+  const matchCase = $('matchCase').checked;
+  const norm = t => matchCase ? t : t.toLowerCase();
+  const q = norm($('find').value);
+  let count = 0, first = null;
+  doc.pages.forEach((p, i) => p.segments.forEach(s => {
+    const n = q ? norm(s.text).split(q).length - 1 : 0;
+    const el = document.querySelector(`[data-key="${i}-${s.id}"]`);
+    el.classList.toggle('hit', n > 0);
+    count += n;
+    if (n && !first) first = el;
+  }));
+  $('count').textContent = q ? `${count} match${count === 1 ? '' : 'es'}` : '';
+  if (jump) first?.scrollIntoView({ block: 'center' });
+}
+
+async function save() {
+  if (!doc) return;
+  try {
+    const { path } = await api('/save/' + doc.id);
+    dirty = false; $('name').textContent = doc.name;
+    toast('Saved to ' + path);
+  } catch (e) { toast(e.message); }
+}
+
+$('open').onclick = $('choose').onclick = () => $('file').click();
+$('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
+$('undo').onclick = () => act({ action: 'undo' });
+$('redo').onclick = () => act({ action: 'redo' });
+$('add').onclick = () => { const on = !adding; closeEditor(); setAdding(on); };
+$('addBox').onclick = () => { const on = shape !== 'box'; closeEditor(); setShape(on ? 'box' : null); };
+$('addImage').onclick = () => { if (shape === 'image') return closeEditor(); $('imageFile').click(); };
+$('imageFile').onchange = e => { chooseImage(e.target.files[0]); e.target.value = ''; };
+for (const id of ['boxColor', 'boxWidth', 'boxFillOn', 'boxFill']) $(id).onchange = () => restyleBox(id);
+$('boxDelete').onclick = () => picked && act({ action: 'deleteBox', page: picked.page, box: picked.box.id });
+$('zoomIn').onclick = () => { zoom = Math.min(3, zoom + 0.2); closeEditor(); render(); };
+$('zoomOut').onclick = () => { zoom = Math.max(0.6, zoom - 0.2); closeEditor(); render(); };
+$('save').onclick = save;
+$('download').onclick = () => {
+  if (!doc) return;
+  const a = document.createElement('a');  // no page navigation, so no "Leave site?" prompt
+  a.href = '/download/' + doc.id;
+  a.download = '';
+  a.click();
+  dirty = false;
+  $('name').textContent = doc.name;
+};
+$('eApply').onclick = () => apply($('eText').value);
+$('eDelete').onclick = () => apply('');
+$('eCancel').onclick = () => closeEditor();
+$('eBold').onclick = e => e.currentTarget.classList.toggle('on');
+$('eItalic').onclick = e => e.currentTarget.classList.toggle('on');
+$('eHighlight').onclick = () => act({ action: 'highlight', page: target.page, segment: target.seg.id, oldText: target.seg.text });
+$('eText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); apply($('eText').value); } };
+$('find').oninput = () => markFinds(true);
+$('matchCase').onchange = () => markFinds(true);
+$('replaceAll').onclick = () => act({ action: 'replaceAll', find: $('find').value, replace: $('replace').value, matchCase: $('matchCase').checked });
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') return closeEditor();
+  if (!(e.metaKey || e.ctrlKey)) return;
+  const k = e.key.toLowerCase();
+  const typing = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  if (k === 's') { e.preventDefault(); save(); }
+  else if (k === 'f' && doc) { e.preventDefault(); $('find').focus(); $('find').select(); }
+  else if (k === 'z' && !typing) { e.preventDefault(); act({ action: e.shiftKey ? 'redo' : 'undo' }); }
+});
+document.addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+document.addEventListener('dragleave', () => $('drop').classList.remove('over'));
+document.addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); const f = e.dataTransfer.files[0]; if (doc && f?.type.startsWith('image/')) chooseImage(f); else upload(f); });
+window.addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+render();
+</script>
+</body>
+</html>
