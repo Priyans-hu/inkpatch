@@ -37,3 +37,7 @@ Needs [uv](https://docs.astral.sh/uv/). Tested on macOS (fallback fonts come fro
     uv run --python 3.13 test_tools.py
 
 Saved copies go to `saved/`. Uses [PyMuPDF](https://pymupdf.readthedocs.io/) (AGPL-3.0).
+
+## Licence
+
+AGPL-3.0 (see `LICENSE`). PDF handling uses PyMuPDF, which is AGPL-3.0.
