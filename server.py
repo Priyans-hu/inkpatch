@@ -21,6 +21,9 @@ from fonts import original_font
 HOST, PORT = "127.0.0.1", 8765
 ROOT = Path(__file__).parent
 SAVED = ROOT / "saved"
+WEB = (ROOT / "web" / "dist").resolve()
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 # tried in order: Helvetica has the rupee sign, Arial Unicode has most scripts
 SYSTEM_FONTS = Path("/System/Library/Fonts")
 UNICODE_FONTS = [SYSTEM_FONTS / f for f in ("Helvetica.ttc", "Supplemental/Arial Unicode.ttf")]
@@ -463,15 +466,22 @@ class Handler(BaseHTTPRequestHandler):
         # blocks DNS-rebinding reads from other sites
         return self.headers.get("Host") in (f"{HOST}:{PORT}", f"localhost:{PORT}")
 
+    def send_web(self, path):
+        """Files of the built UI, and nothing outside its folder."""
+        file = (WEB / (path.lstrip("/") or "index.html")).resolve()
+        if file.is_relative_to(WEB) and file.is_file() and file.suffix in TYPES:
+            return self.send(200, file.read_bytes(), TYPES[file.suffix])
+        if path == "/":
+            return self.send(503, b"UI not built. Run: cd web && npm install && npm run build", "text/plain")
+        self.send(404, {"error": "not found"})
+
     def do_GET(self):
         url = urlparse(self.path)
         parts = url.path.strip("/").split("/")
         if not self.local_only():
             return self.send(403, {"error": "forbidden"})
-        if url.path == "/extras.js":
-            return self.send(200, (ROOT / "extras.js").read_bytes(), "text/javascript; charset=utf-8")
-        if url.path == "/":
-            return self.send(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if parts[0] not in ("page", "download"):
+            return self.send_web(url.path)
         try:
             with lock:
                 if parts[0] == "page":

@@ -4,3 +4,5 @@ __pycache__/
 .bin/
 *.pdf
 *.png
+web/node_modules/
+web/dist/

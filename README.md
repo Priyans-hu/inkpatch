@@ -4,9 +4,13 @@ A PDF editor that runs on your own machine. Click a line of text, patch it, save
 
 ## Run
 
-Needs [uv](https://docs.astral.sh/uv/). Tested on macOS (fallback fonts come from `/System/Library/Fonts`).
+Needs [uv](https://docs.astral.sh/uv/) and Node 20.19+. Tested on macOS (fallback fonts come from `/System/Library/Fonts`).
 
-    uv run --python 3.13 server.py   # http://127.0.0.1:8765
+    (cd web && npm install && npm run build)   # once, and after UI changes
+    uv run --python 3.13 server.py             # http://127.0.0.1:8765
+
+For UI work, keep the server running and use `npm run dev` in `web/`.
+The UI is React with [shadcn/ui](https://ui.shadcn.com); fonts and icons are bundled, nothing loads from a CDN.
 
 ## Features
 
